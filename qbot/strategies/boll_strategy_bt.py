@@ -102,8 +102,111 @@ class BollStrategy(bt.Strategy):  # BOLL策略程序
         )
 
 
+def get_stock_data(code, start_date, end_date):
+    """获取股票数据并进行预处理"""
+    try:
+        print(f"正在获取 {code} 的历史数据...")
+        
+        # 利用AKShare获取股票的前复权数据
+        df_qfq = ak.stock_zh_a_hist(
+            symbol=code, adjust="qfq", start_date=start_date, end_date=end_date
+        )
+        
+        if df_qfq.empty:
+            print(f"未获取到数据，请检查股票代码 {code} 和日期范围")
+            return None
+        
+        print(f"成功获取 {len(df_qfq)} 条数据记录")
+        
+        # 只保留前6列，确保数据完整性
+        df_qfq = df_qfq.iloc[:, :6]
+        
+        # 处理字段命名，以符合Backtrader的要求
+        df_qfq.columns = [
+            "date",
+            "open",
+            "close",
+            "high",
+            "low",
+            "volume",
+        ]
+        
+        # 确保所有数值列都是数值类型
+        numeric_columns = ["open", "close", "high", "low", "volume"]
+        for col in numeric_columns:
+            df_qfq[col] = pd.to_numeric(df_qfq[col], errors='coerce')
+        
+        # 删除包含 NaN 的行
+        df_qfq = df_qfq.dropna()
+        
+        if df_qfq.empty:
+            print("数据处理后为空，请检查数据质量")
+            return None
+        
+        # 把date作为日期索引，以符合Backtrader的要求
+        df_qfq.index = pd.to_datetime(df_qfq["date"])
+        
+        # 按日期排序
+        df_qfq = df_qfq.sort_index()
+        
+        # 添加 openinterest 列（Backtrader 需要）
+        df_qfq["openinterest"] = 0
+        
+        print(f"数据处理完成，最终数据量: {len(df_qfq)} 条")
+        print("数据列信息:")
+        print(df_qfq.info())
+        
+        return df_qfq
+        
+    except Exception as e:
+        print(f"获取数据时出错: {e}")
+        return None
+
+
+def get_local_data():
+    """使用本地 CSV 数据作为备选方案"""
+    try:
+        import os
+        csv_path = os.path.join(
+            os.path.dirname(__file__),
+            "../docs/tutorials_code/01.begin/600519.csv",
+        )
+        
+        if os.path.exists(csv_path):
+            print("使用本地数据文件...")
+            df = pd.read_csv(csv_path)
+            df["trade_date"] = pd.to_datetime(df["trade_date"].astype(str))
+            df = df.set_index("trade_date").sort_index()
+            
+            # 重命名列
+            df = df.rename(columns={"vol": "volume"})
+            
+            # 确保所有数值列都是数值类型
+            numeric_columns = ["open", "high", "low", "close", "volume"]
+            for col in numeric_columns:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+            
+            # 删除包含 NaN 的行
+            df = df.dropna()
+            
+            # 确保列顺序正确
+            df = df[["open", "high", "low", "close", "volume"]]
+            df["openinterest"] = 0
+            
+            print(f"成功加载本地数据，共 {len(df)} 条记录")
+            return df
+        else:
+            print(f"本地数据文件不存在: {csv_path}")
+            return None
+            
+    except Exception as e:
+        print(f"加载本地数据时出错: {e}")
+        return None
+
+
+# 回测参数
 code = "600036"  # 股票代码
-start_cash = 1000000  # 初始自己为1000000
+start_cash = 1000000  # 初始资金为1000000
 stake = 100  # 单次交易数量为1手
 commfee = 0.0005  # 佣金为万5
 sdate = "20210101"  # 回测时间段
@@ -111,48 +214,62 @@ edate = "20221206"
 
 if __name__ == "__main__":
     cerebro = bt.Cerebro()  # 创建回测系统实例
-    # 利用AKShare获取股票的前复权数据的前6列
-    df_qfq = ak.stock_zh_a_hist(
-        symbol=code, adjust="qfq", start_date=sdate, end_date=edate
-    ).iloc[:, :6]
-    # 处理字段命名，以符合Backtrader的要求
-    df_qfq.columns = [
-        "date",
-        "open",
-        "close",
-        "high",
-        "low",
-        "volume",
-    ]
-    # 把date作为日期索引，以符合Backtrader的要求
-    df_qfq.index = pd.to_datetime(df_qfq["date"])
-    start_date = datetime.strptime(sdate, "%Y%m%d")  # 转换日期格式
+    
+    # 获取数据
+    df_qfq = get_stock_data(code, sdate, edate)
+    
+    # 如果在线数据获取失败，使用本地数据
+    if df_qfq is None:
+        print("在线数据获取失败，使用本地数据...")
+        df_qfq = get_local_data()
+        if df_qfq is None:
+            print("无法获取数据，程序退出")
+            exit(1)
+    
+    # 转换日期格式
+    start_date = datetime.strptime(sdate, "%Y%m%d")
     end_date = datetime.strptime(edate, "%Y%m%d")
-    # start_date=datetime(2022,1,4)
-    # end_date=datetime(2022,9,16)
+    
+    # 创建数据源
     data = bt.feeds.PandasData(
-        dataname=df_qfq, fromdate=start_date, todate=end_date
-    )  # 规范化数据格式
-    cerebro.adddata(data)  # 加载数据
-    cerebro.addstrategy(BollStrategy, nk=13, printlog=True)  # 加载交易策略
+        dataname=df_qfq, 
+        fromdate=start_date, 
+        todate=end_date
+    )
+    
+    # 加载数据到回测系统
+    cerebro.adddata(data)
+    
+    # 加载交易策略
+    cerebro.addstrategy(BollStrategy, nk=13, printlog=True)
+    
+    # 添加分析器
     cerebro.addanalyzer(bt.analyzers.PyFolio, _name="PyFolio")
-    cerebro.broker.setcash(start_cash)  # broker设置资金
-    cerebro.broker.setcommission(commission=commfee)  # broker手续费
-    cerebro.addsizer(bt.sizers.FixedSize, stake=stake)  # 设置买入数量
+    
+    # 设置初始资金
+    cerebro.broker.setcash(start_cash)
+    
+    # 设置手续费
+    cerebro.broker.setcommission(commission=commfee)
+    
+    # 设置买入数量
+    cerebro.addsizer(bt.sizers.FixedSize, stake=stake)
+    
     print("期初总资金: %.2f" % start_cash)
-    back = cerebro.run()  # 运行回测
-    end_value = cerebro.broker.getvalue()  # 获取回测结束后的总资金
-    print("期末总资金: %.2f" % end_value)
-    # cerebro.plotinfo.plotname = "BOLL线 回测结果"
-    cerebro.plot()
-
-    # result_img = cerebro.plot(style='line', plotdist=0.1, grid=True)
-    # # result_img = cerebro.plot()
-    # result_img[0][0].savefig(f'{"result_img.png"}')
-
-    # strat = back[0]
-    # portfolio_stats = strat.analyzers.getbyname("PyFolio")
-    # returns, positions, transactions, gross_lev = portfolio_stats.get_pf_items()
-    # print(returns)
-    # returns.index = returns.index.tz_convert(None)
-    # quantstats.reports.html(returns, output="stats.html", title="BTC Sentiment")
+    print("开始回测...")
+    
+    try:
+        # 运行回测
+        back = cerebro.run()
+        
+        # 获取回测结束后的总资金
+        end_value = cerebro.broker.getvalue()
+        print("期末总资金: %.2f" % end_value)
+        
+        # 绘制结果
+        print("正在生成图表...")
+        cerebro.plot()
+        
+    except Exception as e:
+        print(f"回测过程中出错: {e}")
+        print("请检查数据格式和策略逻辑")
