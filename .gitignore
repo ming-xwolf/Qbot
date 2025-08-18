@@ -146,3 +146,7 @@ pytrader/user_config.sh
 *.parquet
 
 **.DS_Store
+
+# Project logs
+qbot-log.txt
+*-log.txt
