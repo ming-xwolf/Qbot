@@ -27,6 +27,10 @@ import tushare as ts
 
 from datetime import date, datetime
 
+# 设置 Tushare Pro token
+ts.set_token('f11798770f32be905122f11c537f7e622f187a233d47c815b58d37b7')
+pro = ts.pro_api()
+
 # import alpaca_backtrader_api
 
 class SmaCross(bt.Strategy):
@@ -67,17 +71,75 @@ class SmaCross(bt.Strategy):
 # )
 
 def get_data(code, start="2020-01-01", end="2023-01-31"):
-    df = ts.get_k_data(code, autype="qfq", start=start, end=end)
-    df.index = pd.to_datetime(df.date)
-    df["openinterest"] = 0
-    df = df[["open", "high", "low", "close", "volume", "openinterest"]]
-    return df
+    """使用 Tushare Pro 获取数据"""
+    try:
+        # 使用 Tushare Pro 接口
+        df = pro.daily(ts_code=code, start_date=start.replace('-', ''), end_date=end.replace('-', ''))
+        if df.empty:
+            print(f"未获取到数据，请检查股票代码 {code} 和日期范围")
+            return None
+        
+        # 重命名列以匹配 backtrader 要求
+        df = df.rename(columns={
+            'trade_date': 'date',
+            'vol': 'volume'
+        })
+        
+        # 转换日期格式
+        df['date'] = pd.to_datetime(df['date'])
+        df = df.set_index('date').sort_index()
+        
+        # 确保数据列顺序正确
+        df = df[['open', 'high', 'low', 'close', 'volume']]
+        
+        # 添加 openinterest 列（backtrader 需要）
+        df['openinterest'] = 0
+        
+        return df
+        
+    except Exception as e:
+        print(f"获取数据时出错: {e}")
+        return None
 
-dataframe = get_data("600018")
-start = datetime(2020, 1, 1)
-end = datetime(2021, 12, 31)
+# 使用本地 CSV 数据作为备选方案
+def get_local_data():
+    """使用本地 CSV 数据"""
+    import os
+    csv_path = os.path.join(
+        os.path.dirname(__file__),
+        "../../docs/tutorials_code/01.begin/600519.csv",
+    )
+    if os.path.exists(csv_path):
+        df = pd.read_csv(csv_path)
+        df["trade_date"] = pd.to_datetime(df["trade_date"].astype(str))
+        df = df.set_index("trade_date").sort_index()
+        
+        # 重命名列
+        df = df.rename(columns={"vol": "volume"})
+        
+        # 确保列顺序正确
+        df = df[["open", "high", "low", "close", "volume"]]
+        df["openinterest"] = 0
+        
+        return df
+    else:
+        print(f"本地数据文件不存在: {csv_path}")
+        return None
 
 if __name__ == "__main__":
+    # 尝试获取在线数据
+    dataframe = get_data("600018.SH")  # 注意：Pro 接口需要完整的股票代码
+    
+    # 如果在线数据获取失败，使用本地数据
+    if dataframe is None:
+        print("在线数据获取失败，使用本地数据...")
+        dataframe = get_local_data()
+        if dataframe is None:
+            print("无法获取数据，程序退出")
+            exit(1)
+    
+    start = datetime(2020, 1, 1)
+    end = datetime(2021, 12, 31)
 
     # 创建Cerebro引擎
     cerebro = bt.Cerebro()
