@@ -23,7 +23,9 @@ from datetime import date, datetime  # For datetime objects
 # Import the backtrader platform
 import backtrader as bt
 import pandas as pd
-import tushare as ts
+
+# 导入自定义的数据获取模块
+from get_stock_data import get_data
 
 
 # 创建策略继承bt.Strategy
@@ -116,15 +118,12 @@ class BiggerThanEmaStrategy(bt.Strategy):
                 self.order = self.sell()
 
 
-def get_data(code, start="2020-01-01", end="2022-01-31"):
-    df = ts.get_k_data(code, autype="qfq", start=start, end=end)
-    df.index = pd.to_datetime(df.date)
-    df["openinterest"] = 0
-    df = df[["open", "high", "low", "close", "volume", "openinterest"]]
-    return df
 
 
-dataframe = get_data("600018")
+
+# 获取股票数据，可以指定数据源
+# 可选数据源: 'tushare', 'tushare_pro', 'akshare', 'baostock'
+dataframe = get_data("600018", data_source='tushare', adj='qfq')
 start = datetime(2020, 1, 1)
 end = datetime(2021, 12, 31)
 

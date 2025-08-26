@@ -9,9 +9,11 @@
 
 from datetime import datetime
 
-import akshare as ak
 import backtrader as bt
 import pandas as pd
+
+# 导入自定义的数据获取模块
+from get_stock_data import get_stock_data_for_boll, get_local_data_for_boll
 
 
 class BollStrategy(bt.Strategy):  # BOLL策略程序
@@ -102,106 +104,10 @@ class BollStrategy(bt.Strategy):  # BOLL策略程序
         )
 
 
-def get_stock_data(code, start_date, end_date):
-    """获取股票数据并进行预处理"""
-    try:
-        print(f"正在获取 {code} 的历史数据...")
-        
-        # 利用AKShare获取股票的前复权数据
-        df_qfq = ak.stock_zh_a_hist(
-            symbol=code, adjust="qfq", start_date=start_date, end_date=end_date
-        )
-        
-        if df_qfq.empty:
-            print(f"未获取到数据，请检查股票代码 {code} 和日期范围")
-            return None
-        
-        print(f"成功获取 {len(df_qfq)} 条数据记录")
-        
-        # 只保留前6列，确保数据完整性
-        df_qfq = df_qfq.iloc[:, :6]
-        
-        # 处理字段命名，以符合Backtrader的要求
-        df_qfq.columns = [
-            "date",
-            "open",
-            "close",
-            "high",
-            "low",
-            "volume",
-        ]
-        
-        # 确保所有数值列都是数值类型
-        numeric_columns = ["open", "close", "high", "low", "volume"]
-        for col in numeric_columns:
-            df_qfq[col] = pd.to_numeric(df_qfq[col], errors='coerce')
-        
-        # 删除包含 NaN 的行
-        df_qfq = df_qfq.dropna()
-        
-        if df_qfq.empty:
-            print("数据处理后为空，请检查数据质量")
-            return None
-        
-        # 把date作为日期索引，以符合Backtrader的要求
-        df_qfq.index = pd.to_datetime(df_qfq["date"])
-        
-        # 按日期排序
-        df_qfq = df_qfq.sort_index()
-        
-        # 添加 openinterest 列（Backtrader 需要）
-        df_qfq["openinterest"] = 0
-        
-        print(f"数据处理完成，最终数据量: {len(df_qfq)} 条")
-        print("数据列信息:")
-        print(df_qfq.info())
-        
-        return df_qfq
-        
-    except Exception as e:
-        print(f"获取数据时出错: {e}")
-        return None
 
 
-def get_local_data():
-    """使用本地 CSV 数据作为备选方案"""
-    try:
-        import os
-        csv_path = os.path.join(
-            os.path.dirname(__file__),
-            "../docs/tutorials_code/01.begin/600519.csv",
-        )
-        
-        if os.path.exists(csv_path):
-            print("使用本地数据文件...")
-            df = pd.read_csv(csv_path)
-            df["trade_date"] = pd.to_datetime(df["trade_date"].astype(str))
-            df = df.set_index("trade_date").sort_index()
-            
-            # 重命名列
-            df = df.rename(columns={"vol": "volume"})
-            
-            # 确保所有数值列都是数值类型
-            numeric_columns = ["open", "high", "low", "close", "volume"]
-            for col in numeric_columns:
-                df[col] = pd.to_numeric(df[col], errors='coerce')
-            
-            # 删除包含 NaN 的行
-            df = df.dropna()
-            
-            # 确保列顺序正确
-            df = df[["open", "high", "low", "close", "volume"]]
-            df["openinterest"] = 0
-            
-            print(f"成功加载本地数据，共 {len(df)} 条记录")
-            return df
-        else:
-            print(f"本地数据文件不存在: {csv_path}")
-            return None
-            
-    except Exception as e:
-        print(f"加载本地数据时出错: {e}")
-        return None
+
+
 
 
 # 回测参数
@@ -216,12 +122,12 @@ if __name__ == "__main__":
     cerebro = bt.Cerebro()  # 创建回测系统实例
     
     # 获取数据
-    df_qfq = get_stock_data(code, sdate, edate)
+    df_qfq = get_stock_data_for_boll(code, sdate, edate)
     
     # 如果在线数据获取失败，使用本地数据
     if df_qfq is None:
         print("在线数据获取失败，使用本地数据...")
-        df_qfq = get_local_data()
+        df_qfq = get_local_data_for_boll()
         if df_qfq is None:
             print("无法获取数据，程序退出")
             exit(1)

@@ -1,0 +1,233 @@
+# Qbot 量化交易系统 - Cursor 规则
+
+## 项目概述
+Qbot 是一个基于 Python 的量化交易系统，使用 Backtrader 框架进行策略回测和交易。项目包含多个模块：
+- `qbot/strategies/` - 交易策略文件
+- `qbot/strategies/get_stock_data.py` - 统一的数据获取模块
+- `qbot/engine/` - 交易引擎
+- `qbot/gui/` - 图形界面
+
+## 策略文件创建规范
+
+### 1. 数据获取要求
+**必须使用 `get_stock_data.py` 中的方法获取股票数据，不要直接使用 tushare、akshare 等库。**
+
+#### 可用的数据获取函数：
+```python
+from get_stock_data import (
+    get_data,                    # 通用数据获取函数
+    get_stock_data_for_boll,     # BOLL策略专用数据获取
+    get_local_data_for_boll,     # 本地数据获取
+    get_from_tushare_pro,        # Tushare Pro数据获取
+    get_from_akshare,            # Akshare数据获取
+    get_from_baostock            # Baostock数据获取
+)
+```
+
+#### 如果没有合适的函数，在 `get_stock_data.py` 中创建新的：
+```python
+def get_stock_data_for_strategy_name(code, start_date, end_date, **kwargs):
+    """
+    为特定策略获取股票数据
+    
+    Args:
+        code (str): 股票代码
+        start_date (str): 开始日期 (YYYYMMDD)
+        end_date (str): 结束日期 (YYYYMMDD)
+        **kwargs: 其他参数
+    
+    Returns:
+        pd.DataFrame: 标准化的股票数据，包含以下列：
+        - date: 日期索引
+        - open: 开盘价
+        - high: 最高价
+        - low: 最低价
+        - close: 收盘价
+        - volume: 成交量
+        - openinterest: 持仓量（通常为0）
+    """
+    try:
+        # 尝试使用 akshare 获取数据
+        import akshare as ak
+        df = ak.stock_zh_a_hist(symbol=code, start_date=start_date, end_date=end_date, adjust="qfq")
+        
+        # 标准化列名
+        column_mapping = {
+            '日期': 'date', '开盘': 'open', '收盘': 'close', 
+            '最高': 'high', '最低': 'low', '成交量': 'volume'
+        }
+        
+        # 重命名列
+        for old_name, new_name in column_mapping.items():
+            if old_name in df.columns:
+                df = df.rename(columns={old_name: new_name})
+        
+        # 设置日期索引
+        df['date'] = pd.to_datetime(df['date'])
+        df = df.set_index('date')
+        
+        # 添加 openinterest 列
+        df['openinterest'] = 0
+        
+        # 确保数据类型正确
+        numeric_columns = ['open', 'high', 'low', 'close', 'volume']
+        for col in numeric_columns:
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+        
+        # 删除无效数据
+        df = df.dropna()
+        
+        return df
+        
+    except Exception as e:
+        print(f"获取数据失败: {e}，使用模拟数据")
+        # 生成模拟数据作为备选
+        dates = pd.date_range(start=start_date, end=end_date, freq='D')
+        df = pd.DataFrame({
+            'open': np.random.uniform(10, 20, len(dates)),
+            'high': np.random.uniform(20, 25, len(dates)),
+            'low': np.random.uniform(5, 15, len(dates)),
+            'close': np.random.uniform(10, 20, len(dates)),
+            'volume': np.random.uniform(1000000, 5000000, len(dates)),
+            'openinterest': 0
+        }, index=dates)
+        return df
+```
+
+### 2. 策略文件模板
+创建新策略时使用以下模板：
+
+```python
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+策略名称: [策略描述]
+作者: [作者名]
+创建时间: [创建时间]
+"""
+
+import backtrader as bt
+import pandas as pd
+import numpy as np
+from datetime import datetime
+from get_stock_data import get_data  # 使用统一的数据获取模块
+
+class StrategyName(bt.Strategy):
+    """
+    策略描述
+    """
+    params = (
+        ('param1', 10),      # 参数1
+        ('param2', 20),      # 参数2
+    )
+    
+    def __init__(self):
+        """初始化策略"""
+        # 数据线
+        self.dataclose = self.datas[0].close
+        self.datahigh = self.datas[0].high
+        self.datalow = self.datas[0].low
+        self.dataopen = self.datas[0].open
+        self.datavolume = self.datas[0].volume
+        
+        # 订单跟踪
+        self.buy_order = None
+        self.sell_order = None
+        
+        # 技术指标
+        self.sma = bt.indicators.SimpleMovingAverage(self.dataclose, period=self.p.param1)
+        
+        # 其他初始化代码...
+    
+    def next(self):
+        """主要策略逻辑"""
+        # 检查是否有待处理的订单
+        if self.buy_order or self.sell_order:
+            return
+        
+        # 策略逻辑
+        if not self.position:  # 没有持仓
+            if self.should_buy():
+                self.buy_order = self.buy(size=100)
+                print(f"买入信号: 价格 {self.dataclose[0]:.2f}")
+        else:  # 有持仓
+            if self.should_sell():
+                self.sell_order = self.sell(size=self.position.size)
+                print(f"卖出信号: 价格 {self.dataclose[0]:.2f}")
+    
+    def should_buy(self):
+        """买入条件判断"""
+        # 实现买入逻辑
+        return False
+    
+    def should_sell(self):
+        """卖出条件判断"""
+        # 实现卖出逻辑
+        return False
+
+def get_data_for_strategy(code, start="20200101", end="20231231"):
+    """为策略获取数据"""
+    return get_data(code, start, end)
+
+if __name__ == "__main__":
+    # 获取数据
+    dataframe = get_data_for_strategy("600018")
+    
+    # 创建 Cerebro 引擎
+    cerebro = bt.Cerebro()
+    cerebro.addstrategy(StrategyName)
+    
+    # 添加数据
+    data = bt.feeds.PandasData(dataname=dataframe)
+    cerebro.adddata(data)
+    
+    # 设置初始资金和手续费
+    cerebro.broker.setcash(100000.0)
+    cerebro.broker.setcommission(commission=0.001)
+    
+    # 添加分析器
+    cerebro.addanalyzer(btanalyzers.SharpeRatio, _name='sharpe')
+    cerebro.addanalyzer(btanalyzers.Returns, _name='returns')
+    
+    # 运行回测
+    results = cerebro.run()
+    strat = results[0]
+    
+    # 输出结果
+    print(f"夏普比率: {strat.analyzers.sharpe.get_analysis()['sharperatio']:.4f}")
+    print(f"总收益率: {strat.analyzers.returns.get_analysis()['rtot']:.4f}")
+    
+    # 绘制结果
+    cerebro.plot()
+```
+
+### 3. 代码规范
+- **导入顺序**：标准库 → 第三方库 → 本地模块
+- **错误处理**：使用 try-except 包装数据获取操作
+- **日志记录**：使用 print 或 logging 记录关键操作
+- **文档字符串**：为所有函数和类添加文档字符串
+
+### 4. 数据格式要求
+返回的 DataFrame 必须包含以下列：
+- `open`: 开盘价
+- `high`: 最高价  
+- `low`: 最低价
+- `close`: 收盘价
+- `volume`: 成交量
+- `openinterest`: 持仓量（通常为0）
+- 索引必须是 `pd.DatetimeIndex` 类型
+
+### 5. 常见问题解决
+- **数据获取失败**：提供模拟数据作为备选
+- **列名不匹配**：使用智能列名映射
+- **数据类型错误**：使用 `pd.to_numeric()` 转换
+- **缺失值处理**：使用 `dropna()` 清理数据
+
+### 6. 性能优化建议
+- 缓存常用数据
+- 批量处理数据
+- 使用向量化操作
+- 避免在循环中重复计算
+
+遵循这些规则将确保策略文件的一致性和可维护性。

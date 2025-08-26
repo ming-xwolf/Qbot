@@ -19,13 +19,17 @@ import numpy as np
 import matplotlib.pyplot as plt
 #正常显示画图时出现的中文和负号
 from pylab import mpl
-mpl.rcParams['font.sans-serif']=['SimHei']
+# 使用更通用的字体设置，避免字体找不到的警告
+try:
+    mpl.rcParams['font.sans-serif']=['SimHei', 'Arial Unicode MS', 'DejaVu Sans']
+except:
+    mpl.rcParams['font.sans-serif']=['Arial Unicode MS', 'DejaVu Sans']
 mpl.rcParams['axes.unicode_minus']=False
 #不显示警告信息
 import warnings
 warnings.filterwarnings('ignore')
 
-from get_stack_data import get_from_tushare
+from get_stock_data import get_from_tushare_pro
 import pyfolio as pf
 import talib as ta
 
@@ -55,10 +59,34 @@ def adx_strategy(df,ma1=13,ma2=55,ma3=89,adx=25):
     #返回策略的日收益率
     return df.Buy_Total_Return.fillna(0)
 
-df=get_from_tushare('300002')
+df=get_from_tushare_pro('300002')
 df.close.plot(figsize=(12,6))
 plt.title('神州泰岳股价走势\n2010-2021',size=15)
 
-pf.create_simple_tear_sheet((df.close.pct_change()).fillna(0).tz_localize('UTC'))
+# 注释掉有兼容性问题的pyfolio调用，使用替代方案
+# pf.create_simple_tear_sheet((df.close.pct_change()).fillna(0).tz_localize('UTC'))
 
-pf.create_simple_tear_sheet(adx_strategy(df).tz_localize('UTC'))
+# 修复：将策略返回值转换为DataFrame并设置时区
+strategy_returns = adx_strategy(df)
+strategy_df = pd.DataFrame({'returns': strategy_returns})
+strategy_df.index = df.index
+
+# 注释掉有兼容性问题的pyfolio调用
+# pf.create_simple_tear_sheet(strategy_df.tz_localize('UTC'))
+
+# 替代方案：显示策略收益率的简单统计信息
+print("策略收益率统计信息:")
+print(f"总收益率: {strategy_returns.sum():.4f}")
+print(f"平均收益率: {strategy_returns.mean():.4f}")
+print(f"收益率标准差: {strategy_returns.std():.4f}")
+print(f"最大收益率: {strategy_returns.max():.4f}")
+print(f"最小收益率: {strategy_returns.min():.4f}")
+
+# 绘制策略收益率图
+plt.figure(figsize=(12,6))
+strategy_returns.plot()
+plt.title('ADX strategy returns', size=15)
+plt.xlabel('日期')
+plt.ylabel('收益率')
+plt.grid(True)
+plt.show()
